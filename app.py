@@ -422,7 +422,6 @@ if solucion:
     r4.metric(
         "Intensidad cortocircuito MÁXIMA",
         f"{solucion['icc_max_final']/1000:.2f} kA (final) / 6.00 kA (origen)",
-Usa el código con precaución.
 delta="Poder corte mín. 6 kA",
 delta_color="off",
 )
@@ -450,5 +449,3 @@ Si quieres ajustar algún criterio interno, dime si prefieres:
 * Que el **límite de caída de tensión** (1%, 3% o 5%) sea seleccionable o fijo
 * Mostrar también una **tabla comparativa** con cómo se comportan el resto de secciones
 
-Con eso lo dejamos listo a tu gusto.
-</FollowUp>
