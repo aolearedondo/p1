@@ -422,30 +422,3 @@ if solucion:
     r4.metric(
         "Intensidad cortocircuito MÁXIMA",
         f"{solucion['icc_max_final']/1000:.2f} kA (final) / 6.00 kA (origen)",
-delta="Poder corte mín. 6 kA",
-delta_color="off",
-)
-# Detalle de protección magnetotérmica asociada
-in_m = solucion["in_mag"]
-st.info(
-f"🛡️ Protección magnetotérmica asociada (ITC-BT-22): Calibre In ="
-f" {in_m} A (Curva C, PdC ≥ 6 kA) | I₁ (no disparo):"
-f" {1.13in_m:.2f} A | I₂ (disparo asegurado): {1.45in_m:.2f} A."
-)
-else:
-st.error(
-"❌ Ninguna sección normalizada hasta 240 mm² cumple todos los"
-" criterios para esa potencia y longitud. Reduce la longitud de la"
-" línea o divide la carga en varios circuitos."
-)
-
-### Qué hace internamente esta versión:
-*   **Recorre automáticamente** todas las secciones normalizadas desde \(1.5\text{ mm}^2\) hasta \(240\text{ mm}^2\) (respetando el mínimo de \(16\text{ mm}^2\) si seleccionas Aluminio según la ITC-BT-19) y elige **la primera sección que cumple simultáneamente** intensidad admisible, caída de tensión y disparo en cortocircuito.
-*   Muestra de forma directa los **4 resultados principales** solicitados (sección, caída de tensión en V y %, \(I_{cc,\text{mín}}\) e \(I_{cc,\text{máx}}\)), además del magnetotérmico requerido con sus valores \(I_1\) e \(I_2\).
-
-<FollowUp>
-Si quieres ajustar algún criterio interno, dime si prefieres:
-
-* Que el **límite de caída de tensión** (1%, 3% o 5%) sea seleccionable o fijo
-* Mostrar también una **tabla comparativa** con cómo se comportan el resto de secciones
-
