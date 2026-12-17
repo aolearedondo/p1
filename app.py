@@ -1,4 +1,3 @@
-
 import math
 import streamlit as st
 
@@ -11,7 +10,8 @@ st.set_page_config(
 st.title("⚡ Cálculo Automático de Línea Eléctrica (REBT)")
 st.markdown(
     "Dimensionamiento según **ITC-BT-19** e **ITC-BT-22** (sección mínima,"
-    " caída de tensión, cortocircuitos y magnetotérmico)."
+    " intensidades, temperatura de servicio, caída de tensión y"
+    " cortocircuitos)."
 )
 st.divider()
 
@@ -262,7 +262,7 @@ TABLA_IZ = {
 }
 
 # --- ESTRUCTURA EN 2 COLUMNAS PRINCIPALES ---
-col_entrada, col_resultados = st.columns([1, 1.2], gap="large")
+col_entrada, col_resultados = st.columns([1, 1.3], gap="large")
 
 # ==================== COLUMNA 1: DATOS DE ENTRADA ====================
 with col_entrada:
@@ -309,6 +309,10 @@ ais_key = "PVC" if "PVC" in aislamiento else "XLPE"
 limite_cdt_pct = 3.0 if es_mono else 5.0
 ICC_ORIGEN_A = 6000.0
 
+# Temperaturas de referencia según REBT / UNE-HD 60364-5-52
+temp_amb = 20.0 if metodo.startswith("D") else 30.0
+temp_max_ais = 70.0 if ais_key == "PVC" else 90.0
+
 gamma_servicio = {
     ("Cu", "PVC"): 48.0,
     ("Cu", "XLPE"): 44.0,
@@ -323,6 +327,7 @@ k_termica = {
     ("Al", "XLPE"): 94,
 }[(mat_key, ais_key)]
 
+# Intensidad de diseño (Ib)
 if es_mono:
     ib = potencia / (tension * cos_phi)
 else:
@@ -367,9 +372,13 @@ for s in SECCIONES:
     if icc_min < min(i_mag_c, icc_termica_5s):
         continue
 
+    # Temperatura estimada que alcanza el conductor en régimen permanente
+    temp_cable = temp_amb + (temp_max_ais - temp_amb) * ((ib / iz) ** 2)
+
     solucion = {
         "seccion": s,
         "iz": iz,
+        "temp_cable": temp_cable,
         "in_mag": in_mag,
         "cdt_v": cdt_v,
         "cdt_pct": cdt_pct,
@@ -383,13 +392,37 @@ with col_resultados:
     st.subheader("2. Resultados del cálculo (REBT)")
 
     if solucion:
-        r1, r2 = st.columns(2)
+        # Fila 1: Sección, Intensidad de diseño e Intensidad admisible
+        r1, r2, r3 = st.columns(3)
         r1.metric(
             "Sección del cable",
             f"{solucion['seccion']} mm²",
-            delta=f"Iz = {solucion['iz']:.1f} A | Ib = {ib:.2f} A",
+            delta=f"{mat_key} / {ais_key}",
+            delta_color="off",
         )
         r2.metric(
+            "Intensidad de diseño (Ib)",
+            f"{ib:.2f} A",
+            delta="Corriente de empleo",
+            delta_color="off",
+        )
+        r3.metric(
+            "Intensidad admisible (Iz)",
+            f"{solucion['iz']:.1f} A",
+            delta=f"Margen: +{solucion['iz'] - ib:.1f} A",
+        )
+
+        st.write("")
+
+        # Fila 2: Temperatura del cable y Caída de tensión
+        r4, r5 = st.columns(2)
+        r4.metric(
+            "Temperatura del cable",
+            f"{solucion['temp_cable']:.1f} °C",
+            delta=f"Máx. admisible: {temp_max_ais:.0f} °C (Amb. {temp_amb:.0f} °C)",
+            delta_color="off",
+        )
+        r5.metric(
             "Caída de tensión",
             f"{solucion['cdt_v']:.2f} V ({solucion['cdt_pct']:.2f} %)",
             delta=f"Límite REBT: {limite_cdt_pct:.0f}%",
@@ -398,14 +431,16 @@ with col_resultados:
 
         st.write("")
 
-        r3, r4 = st.columns(2)
-        r3.metric(
-            "Icc MÍNIMA (final de línea)",
+        # Fila 3: Intensidades de cortocircuito mínima y máxima
+        r6, r7 = st.columns(2)
+        r6.metric(
+
+          "Icc MÍNIMA (final línea)",
             f"{solucion['icc_min']:.0f} A",
             delta="Defecto Fase-Neutro",
             delta_color="off",
         )
-        r4.metric(
+        r7.metric(
             "Icc MÁXIMA",
             f"{solucion['icc_max_final']/1000:.2f} kA (final) / 6.00 kA (origen)",
             delta="Poder de corte mín. 6 kA",
