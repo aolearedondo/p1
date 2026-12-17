@@ -419,7 +419,10 @@ if solucion:
         delta="Defecto Fase-Neutro",
         delta_color="off",
     )
-  delta="Poder corte mín. 6 kA",
+      r4.metric(
+        "Intensidad cortocircuito MÁXIMA",
+        f"{solucion['icc_max_final']/1000:.2f} kA (final) / 6.00 kA (origen)",
+        delta="Poder corte mín. 6 kA",
         delta_color="off",
     )
 
