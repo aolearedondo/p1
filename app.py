@@ -1,18 +1,19 @@
+
 import math
 import streamlit as st
 
 st.set_page_config(
     page_title="Cálculo Automático de Línea - REBT",
     page_icon="⚡",
-    layout="centered",
+    layout="wide",
 )
 
 st.title("⚡ Cálculo Automático de Línea Eléctrica (REBT)")
 st.markdown(
-    "Introduce los **7 datos de la línea** y el programa calculará"
-    " automáticamente la sección óptima, caída de tensión, cortocircuitos y"
-    " protección magnetotérmica."
+    "Dimensionamiento según **ITC-BT-19** e **ITC-BT-22** (sección mínima,"
+    " caída de tensión, cortocircuitos y magnetotérmico)."
 )
+st.divider()
 
 # --- TABLAS DE REFERENCIA REBT / UNE-HD 60364-5-52 ---
 SECCIONES = [
@@ -260,54 +261,52 @@ TABLA_IZ = {
     },
 }
 
-# --- FORMULARIO: SOLO LOS 7 DATOS DE ENTRADA ---
-st.subheader("1. Datos de entrada")
+# --- ESTRUCTURA EN 2 COLUMNAS PRINCIPALES ---
+col_entrada, col_resultados = st.columns([1, 1.2], gap="large")
 
-col1, col2 = st.columns(2)
-with col1:
+# ==================== COLUMNA 1: DATOS DE ENTRADA ====================
+with col_entrada:
+    st.subheader("1. Datos de entrada")
+
     sistema = st.selectbox(
-        "1. Sistema de alimentación", ["Monofásico (230 V)", "Trifásico (400 V)"]
+        "Sistema de alimentación", ["Monofásico (230 V)", "Trifásico (400 V)"]
     )
     material = st.selectbox(
-        "2. Material del conductor", ["Cobre (Cu)", "Aluminio (Al)"]
+        "Material del conductor", ["Cobre (Cu)", "Aluminio (Al)"]
     )
     aislamiento = st.selectbox(
-        "3. Aislamiento", ["PVC (70 °C)", "XLPE / EPR (90 °C)"]
+        "Aislamiento", ["PVC (70 °C)", "XLPE / EPR (90 °C)"]
     )
     metodo = st.selectbox(
-        "4. Método de instalación",
+        "Método de instalación",
         [
             "B1 (Empotrado / Tubo en pared)",
             "C (Superficie / Bandeja)",
             "D (Enterrado bajo tubo)",
         ],
     )
-
-with col2:
     potencia = st.number_input(
-        "5. Potencia prevista (W)", min_value=10.0, value=5750.0, step=100.0
+        "Potencia prevista (W)", min_value=10.0, value=5750.0, step=100.0
     )
     longitud = st.number_input(
-        "6. Longitud de la línea (m)", min_value=0.5, value=25.0, step=1.0
+        "Longitud de la línea (m)", min_value=0.5, value=25.0, step=1.0
     )
     cos_phi = st.slider(
-        "7. Factor de potencia cos(φ)",
+        "Factor de potencia cos(φ)",
         min_value=0.50,
         max_value=1.00,
         value=0.90,
         step=0.01,
     )
 
-# --- PARÁMETROS NORMATIVOS ESTÁNDAR REBT ---
+# --- CÁLCULOS TÉCNICOS ---
 es_mono = "Monofásico" in sistema
 tension = 230.0 if es_mono else 400.0
 k_cdt = 2.0 if es_mono else 1.0
 mat_key = "Cu" if "Cobre" in material else "Al"
 ais_key = "PVC" if "PVC" in aislamiento else "XLPE"
 
-# Límite REBT estándar: 3% en monofásico (viviendas/alumbrado) y 5% en trifásico (fuerza/otros usos)
 limite_cdt_pct = 3.0 if es_mono else 5.0
-# Icc máxima estándar en cuadro de origen en BT: 6 kA (6000 A)
 ICC_ORIGEN_A = 6000.0
 
 gamma_servicio = {
@@ -324,59 +323,45 @@ k_termica = {
     ("Al", "XLPE"): 94,
 }[(mat_key, ais_key)]
 
-# Intensidad que circula (Ib)
 if es_mono:
     ib = potencia / (tension * cos_phi)
 else:
     ib = potencia / (math.sqrt(3) * tension * cos_phi)
 
-# --- BÚSQUEDA AUTOMÁTICA DE LA SECCIÓN ÓPTIMA ---
-# Busca la menor sección normalizada que cumpla simultáneamente:
-# 1) Intensidad admisible (Iz >= Ib) y calibre magnetotérmico válido (Ib <= In <= Iz)
-# 2) Caída de tensión <= límite REBT (3% mono / 5% tri)
-# 3) Protección contra cortocircuito mínimo al final de la línea
 solucion = None
 
 for s in SECCIONES:
-    # En Aluminio, el REBT (ITC-BT-19) exige sección mínima de 16 mm² en instalaciones interiores/distribución
     if mat_key == "Al" and s < 16.0:
         continue
 
     iz_base = TABLA_IZ[(metodo, mat_key, ais_key)][s]
     iz = iz_base * (0.90 if not es_mono else 1.0)
 
-    # Magnetotérmico válido
     calibres_ok = [c for c in CALIBRES_IN if ib <= c <= iz]
     if not calibres_ok:
         continue
     in_mag = calibres_ok[0]
 
-    # Comprobación sobrecarga I2 <= 1.45 * Iz
     if (1.45 * in_mag) > (1.45 * iz):
         continue
 
-    # Caída de tensión
     cdt_v = (k_cdt * potencia * longitud) / (gamma_servicio * s * tension)
     cdt_pct = (cdt_v / tension) * 100.0
     if cdt_pct > limite_cdt_pct:
         continue
 
-    # Cálculo de cortocircuitos al final de la línea (sección neutro = fase)
     r_cond = longitud / (gamma_cc_min * s)
     x_cond = 0.00008 * longitud
 
-    # Icc mínima (defecto fase-neutro 230V, factor c=0.8)
     z_bucle = math.sqrt((2 * r_cond) ** 2 + (2 * x_cond) ** 2)
     z_red_min = (0.8 * 230.0) / ICC_ORIGEN_A
     icc_min = (0.8 * 230.0) / (z_red_min + z_bucle)
 
-    # Icc máxima al final de la línea (trifásica simétrica o monofásica en bornes)
     u_fase = tension / (math.sqrt(3) if not es_mono else 1.0)
     z_linea = math.sqrt(r_cond**2 + x_cond**2)
     z_red_max = u_fase / ICC_ORIGEN_A
     icc_max_final = u_fase / (z_red_max + z_linea)
 
-    # Comprobación disparo magnético (Curva C: 10 * In) o térmico < 5s
     i_mag_c = 10.0 * in_mag
     icc_termica_5s = (k_termica * s) / math.sqrt(5.0)
     if icc_min < min(i_mag_c, icc_termica_5s):
@@ -389,53 +374,57 @@ for s in SECCIONES:
         "cdt_v": cdt_v,
         "cdt_pct": cdt_pct,
         "icc_min": icc_min,
-        "icc_max_origen": ICC_ORIGEN_A,
         "icc_max_final": icc_max_final,
     }
     break
 
-# --- RESULTADOS ---
-st.divider()
-st.subheader("2. Resultados del cálculo (REBT)")
+# ==================== COLUMNA 2: RESULTADOS ====================
+with col_resultados:
+    st.subheader("2. Resultados del cálculo (REBT)")
 
-if solucion:
-    r1, r2 = st.columns(2)
-    r1.metric(
-        "Sección del cable recomendada",
-        f"{solucion['seccion']} mm²",
-        delta=f"Iz = {solucion['iz']:.1f} A (Ib = {ib:.2f} A)",
-    )
-    r2.metric(
-        "Caída de tensión en la línea",
-        f"{solucion['cdt_v']:.2f} V ({solucion['cdt_pct']:.2f} %)",
-        delta=f"Límite REBT: {limite_cdt_pct:.0f}%",
-        delta_color="off",
-    )
+    if solucion:
+        r1, r2 = st.columns(2)
+        r1.metric(
+            "Sección del cable",
+            f"{solucion['seccion']} mm²",
+            delta=f"Iz = {solucion['iz']:.1f} A | Ib = {ib:.2f} A",
+        )
+        r2.metric(
+            "Caída de tensión",
+            f"{solucion['cdt_v']:.2f} V ({solucion['cdt_pct']:.2f} %)",
+            delta=f"Límite REBT: {limite_cdt_pct:.0f}%",
+            delta_color="off",
+        )
 
-    r3, r4 = st.columns(2)
-    r3.metric(
-        "Intensidad cortocircuito MÍNIMA (final línea)",
-        f"{solucion['icc_min']:.0f} A",
-        delta="Defecto Fase-Neutro",
-        delta_color="off",
-    )
-    r4.metric(
-        "Intensidad cortocircuito MÁXIMA",
-        f"{solucion['icc_max_final']/1000:.2f} kA (final) / 6.00 kA (origen)",
-        delta="Poder corte mín. 6 kA",
-        delta_color="off",
-    )
+        st.write("")
 
-    # Detalle de protección magnetotérmica asociada
-    in_m = solucion["in_mag"]
-    st.info(
-        f"🛡️ **Protección magnetotérmica asociada (ITC-BT-22):** Calibre **In ="
-        f" {in_m} A** (Curva C, PdC ≥ 6 kA) | **I₁ (no disparo):**"
-        f" {1.13 * in_m:.2f} A | **I₂ (disparo asegurado):** {1.45 * in_m:.2f} A."
-    )
-else:
-    st.error(
-        "❌ **Ninguna sección normalizada hasta 240 mm² cumple todos los"
-        " criterios** para esa potencia y longitud. Reduce la longitud de la"
-        " línea o divide la carga en varios circuitos."
-    )
+        r3, r4 = st.columns(2)
+        r3.metric(
+            "Icc MÍNIMA (final de línea)",
+            f"{solucion['icc_min']:.0f} A",
+            delta="Defecto Fase-Neutro",
+            delta_color="off",
+        )
+        r4.metric(
+            "Icc MÁXIMA",
+            f"{solucion['icc_max_final']/1000:.2f} kA (final) / 6.00 kA (origen)",
+            delta="Poder de corte mín. 6 kA",
+            delta_color="off",
+        )
+
+        st.divider()
+
+        in_m = solucion["in_mag"]
+        st.info(
+            "🛡️ **Protección magnetotérmica (ITC-BT-22):**\n\n"
+            f"* **Calibre nominal ($I_n$):** {in_m} A (Curva C, PdC ≥ 6 kA)\n"
+            f"* **No disparo ($I_1 = 1.13 \\cdot I_n$):** {1.13 * in_m:.2f} A\n"
+            f"* **Disparo asegurado ($I_2 = 1.45 \\cdot I_n$):**"
+            f" {1.45 * in_m:.2f} A"
+        )
+    else:
+        st.error(
+            "❌ **Ninguna sección normalizada hasta 240 mm² cumple todos los"
+            " criterios** para esa potencia y longitud. Reduce la longitud de"
+            " la línea o divide la carga en varios circuitos."
+        )
