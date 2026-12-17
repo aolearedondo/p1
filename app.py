@@ -419,21 +419,22 @@ if solucion:
         delta="Defecto Fase-Neutro",
         delta_color="off",
     )
-    r4.metric(delta="Poder corte mín. 6 kA",
-delta_color="off",
-)
-# Detalle de protección magnetotérmica asociada
-in_m = solucion["in_mag"]
-st.info(
-f"🛡️ Protección magnetotérmica asociada (ITC-BT-22): Calibre In ="
-f" {in_m} A (Curva C, PdC ≥ 6 kA) | I₁ (no disparo):"
-f" {1.13in_m:.2f} A | I₂ (disparo asegurado): {1.45in_m:.2f} A."
-)
+  delta="Poder corte mín. 6 kA",
+        delta_color="off",
+    )
+
+    # Detalle de protección magnetotérmica asociada
+    in_m = solucion["in_mag"]
+    st.info(
+        f"🛡️ **Protección magnetotérmica asociada (ITC-BT-22):** Calibre **In ="
+        f" {in_m} A** (Curva C, PdC ≥ 6 kA) | **I₁ (no disparo):**"
+        f" {1.13 * in_m:.2f} A | **I₂ (disparo asegurado):** {1.45 * in_m:.2f} A."
+    )
 else:
-st.error(
-"❌ Ninguna sección normalizada hasta 240 mm² cumple todos los"
-" criterios para esa potencia y longitud. Reduce la longitud de la"
-" línea o divide la carga en varios circuitos."
-)
+    st.error(
+        "❌ **Ninguna sección normalizada hasta 240 mm² cumple todos los"
+        " criterios** para esa potencia y longitud. Reduce la longitud de la"
+        " línea o divide la carga en varios circuitos."
+    )
         "Intensidad cortocircuito MÁXIMA",
         f"{solucion['icc_max_final']/1000:.2f} kA (final) / 6.00 kA (origen)",
