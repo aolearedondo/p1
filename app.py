@@ -1,19 +1,26 @@
+Aquí tienes el código adaptado exactamente a lo que pides: solo solicita los 7 datos de entrada indicados y calcula automáticamente la sección mínima normalizada que cumple todos los criterios del REBT, la caída de tensión, las intensidades de cortocircuito (mínima y máxima) y el magnetotérmico de protección.
+(Nota técnica: Para poder calcular las intensidades de cortocircuito sin pedir datos extra, el programa toma como referencia estándar de origen en Baja Tensión un transformador típico de distribución / acometida con una \(I_{cc,\text{máx}}\) en origen de \(6\text{ kA}\) y un límite de caída de tensión del \(3\%\) para viviendas/alumbrado o \(5\%\) para fuerza, que puedes ajustar directamente en dos líneas si lo deseas).
+
+Código app.py simplificado y automático
+
+python
 import math
 import streamlit as st
 
 st.set_page_config(
-    page_title="Cálculo Completo Línea y Protección - REBT",
+    page_title="Cálculo Automático de Línea - REBT",
     page_icon="⚡",
-    layout="wide",
+    layout="centered",
 )
 
-st.title("⚡ Cálculo de Línea Eléctrica y Protección Magnetotérmica (REBT)")
+st.title("⚡ Cálculo Automático de Línea Eléctrica (REBT)")
 st.markdown(
-    "Dimensionamiento completo según **ITC-BT-19**, **ITC-BT-22** y"
-    " **ITC-BT-25** (UNE-HD 60364-5-52 / UNE-EN 60898)."
+    "Introduce los **7 datos de la línea** y el programa calculará"
+    " automáticamente la sección óptima, caída de tensión, cortocircuitos y"
+    " protección magnetotérmica."
 )
 
-# --- TABLAS DE REFERENCIA REBT / UNE ---
+# --- TABLAS DE REFERENCIA REBT / UNE-HD 60364-5-52 ---
 SECCIONES = [
     1.5,
     2.5,
@@ -52,10 +59,8 @@ CALIBRES_IN = [
     400,
 ]
 
-# Intensidades admisibles base (A) a 30°C en aire / 20°C enterrado (UNE-HD 60364-5-52)
-# Valores orientativos representativos para 2 o 3 conductores cargados
 TABLA_IZ = {
-    ("B1 (Empotrado/Tubo pared)", "Cu", "PVC"): {
+    ("B1 (Empotrado / Tubo en pared)", "Cu", "PVC"): {
         1.5: 15,
         2.5: 21,
         4.0: 28,
@@ -72,7 +77,7 @@ TABLA_IZ = {
         185.0: 310,
         240.0: 364,
     },
-    ("B1 (Empotrado/Tubo pared)", "Cu", "XLPE"): {
+    ("B1 (Empotrado / Tubo en pared)", "Cu", "XLPE"): {
         1.5: 19.5,
         2.5: 27,
         4.0: 36,
@@ -89,7 +94,7 @@ TABLA_IZ = {
         185.0: 392,
         240.0: 461,
     },
-    ("B1 (Empotrado/Tubo pared)", "Al", "PVC"): {
+    ("B1 (Empotrado / Tubo en pared)", "Al", "PVC"): {
         1.5: 11,
         2.5: 16,
         4.0: 22,
@@ -106,7 +111,7 @@ TABLA_IZ = {
         185.0: 242,
         240.0: 284,
     },
-    ("B1 (Empotrado/Tubo pared)", "Al", "XLPE"): {
+    ("B1 (Empotrado / Tubo en pared)", "Al", "XLPE"): {
         1.5: 15,
         2.5: 21,
         4.0: 28,
@@ -123,7 +128,7 @@ TABLA_IZ = {
         185.0: 306,
         240.0: 359,
     },
-    ("C (Superficie/Bandeja)", "Cu", "PVC"): {
+    ("C (Superficie / Bandeja)", "Cu", "PVC"): {
         1.5: 17.5,
         2.5: 24,
         4.0: 32,
@@ -140,7 +145,7 @@ TABLA_IZ = {
         185.0: 341,
         240.0: 403,
     },
-    ("C (Superficie/Bandeja)", "Cu", "XLPE"): {
+    ("C (Superficie / Bandeja)", "Cu", "XLPE"): {
         1.5: 22,
         2.5: 30,
         4.0: 40,
@@ -157,7 +162,7 @@ TABLA_IZ = {
         185.0: 434,
         240.0: 514,
     },
-    ("C (Superficie/Bandeja)", "Al", "PVC"): {
+    ("C (Superficie / Bandeja)", "Al", "PVC"): {
         1.5: 13.5,
         2.5: 18.5,
         4.0: 25,
@@ -174,7 +179,7 @@ TABLA_IZ = {
         185.0: 259,
         240.0: 305,
     },
-    ("C (Superficie/Bandeja)", "Al", "XLPE"): {
+    ("C (Superficie / Bandeja)", "Al", "XLPE"): {
         1.5: 17,
         2.5: 23,
         4.0: 31,
@@ -261,144 +266,195 @@ TABLA_IZ = {
     },
 }
 
-# --- INTERFAZ DE ENTRADA DE DATOS ---
-col_izq, col_der = st.columns(2)
+# --- FORMULARIO: SOLO LOS 7 DATOS DE ENTRADA ---
+st.subheader("1. Datos de entrada")
 
-with col_izq:
-    st.subheader("1. Datos de la Línea y Canalización")
-    sistema = st.selectbox("Sistema de alimentación", ["Monofásico", "Trifásico"])
-    tension = 230.0 if sistema == "Monofásico" else 400.0
-    k_cdt = 2.0 if sistema == "Monofásico" else 1.0
-
-    c1, c2 = st.columns(2)
-    material = c1.selectbox(
-        "Material conductor", ["Cu (Cobre)", "Al (Aluminio)"]
+col1, col2 = st.columns(2)
+with col1:
+    sistema = st.selectbox(
+        "1. Sistema de alimentación", ["Monofásico (230 V)", "Trifásico (400 V)"]
     )
-    mat_key = "Cu" if "Cu" in material else "Al"
-
-    aislamiento = c2.selectbox(
-        "Aislamiento", ["PVC (70°C)", "XLPE / EPR (90°C)"]
+    material = st.selectbox(
+        "2. Material del conductor", ["Cobre (Cu)", "Aluminio (Al)"]
     )
-    ais_key = "PVC" if "PVC" in aislamiento else "XLPE"
-
+    aislamiento = st.selectbox(
+        "3. Aislamiento", ["PVC (70 °C)", "XLPE / EPR (90 °C)"]
+    )
     metodo = st.selectbox(
-        "Método de instalación (ITC-BT-19)",
+        "4. Método de instalación",
         [
-            "B1 (Empotrado/Tubo pared)",
-            "C (Superficie/Bandeja)",
+            "B1 (Empotrado / Tubo en pared)",
+            "C (Superficie / Bandeja)",
             "D (Enterrado bajo tubo)",
         ],
     )
 
-    c3, c4 = st.columns(2)
-    potencia = c3.number_input(
-        "Potencia prevista (W)", min_value=10.0, value=5750.0, step=100.0
+with col2:
+    potencia = st.number_input(
+        "5. Potencia prevista (W)", min_value=10.0, value=5750.0, step=100.0
     )
-    longitud = c4.number_input(
-        "Longitud línea (m)", min_value=0.5, value=25.0, step=1.0
+    longitud = st.number_input(
+        "6. Longitud de la línea (m)", min_value=0.5, value=25.0, step=1.0
     )
-
-    c5, c6 = st.columns(2)
-    seccion = c5.selectbox("Sección fase (mm²)", SECCIONES, index=3)
-    cos_phi = c6.slider("Factor de potencia cos(φ)", 0.50, 1.00, 0.90, 0.01)
-
-    c7, c8 = st.columns(2)
-    factor_temp = c7.number_input(
-        "Factor corrección temp. (Kt)", 0.50, 1.20, 1.00, 0.05
-    )
-    factor_agrup = c8.number_input(
-        "Factor agrupamiento (Kg)", 0.40, 1.00, 1.00, 0.05
+    cos_phi = st.slider(
+        "7. Factor de potencia cos(φ)",
+        min_value=0.50,
+        max_value=1.00,
+        value=0.90,
+        step=0.01,
     )
 
-with col_der:
-    st.subheader("2. Límites REBT y Protección Magnetotérmica")
-    tipo_circuito = st.selectbox(
-        "Límite caída de tensión (ITC-BT-19 / 25)",
-        [
-            "Viviendas (3%)",
-            "Alumbrado interior (3%)",
-            "Otros usos / Fuerza industrial (5%)",
-            "Derivación individual - Contadores centralizados (1%)",
-            "Derivación individual - Contadores por planta (0.5%)",
-        ],
-    )
-    limites_cdt = {
-        "Viviendas (3%)": 3.0,
-        "Alumbrado interior (3%)": 3.0,
-        "Otros usos / Fuerza industrial (5%)": 5.0,
-        "Derivación individual - Contadores centralizados (1%)": 1.0,
-        "Derivación individual - Contadores por planta (0.5%)": 0.5,
-    }
-    limite_max_cdt = limites_cdt[tipo_circuito]
+# --- PARÁMETROS NORMATIVOS ESTÁNDAR REBT ---
+es_mono = "Monofásico" in sistema
+tension = 230.0 if es_mono else 400.0
+k_cdt = 2.0 if es_mono else 1.0
+mat_key = "Cu" if "Cobre" in material else "Al"
+ais_key = "PVC" if "PVC" in aislamiento else "XLPE"
 
-    c9, c10 = st.columns(2)
-    curva = c9.selectbox(
-        "Curva disparo magnético",
-        ["Curva B (3-5 In)", "Curva C (5-10 In)", "Curva D (10-20 In)"],
-        index=1,
-    )
-    pdc_ka = c10.selectbox(
-        "Poder de corte magnetotérmico (kA)", [4.5, 6.0, 10.0, 15.0, 25.0], index=1
-    )
+# Límite REBT estándar: 3% en monofásico (viviendas/alumbrado) y 5% en trifásico (fuerza/otros usos)
+limite_cdt_pct = 3.0 if es_mono else 5.0
+# Icc máxima estándar en cuadro de origen en BT: 6 kA (6000 A)
+ICC_ORIGEN_A = 6000.0
 
-    st.markdown("**Datos para cálculo de Cortocircuito (ITC-BT-22)**")
-    c11, c12 = st.columns(2)
-    icc_origen_ka = c11.number_input(
-        "Icc máxima en origen (kA)",
-        min_value=0.5,
-        value=4.5,
-        step=0.5,
-        help="Intensidad de cortocircuito en el cuadro aguas arriba.",
-    )
-    seccion_neutro = c12.selectbox(
-        "Sección neutro (mm²)",
-        SECCIONES,
-        index=SECCIONES.index(seccion),
-        help="Normalmente igual a la fase hasta 16 mm².",
-    )
-
-# --- CÁLCULOS TÉCNICOS ---
-
-# 1. Conductividades (γ a Tª servicio y a 20°C para cortocircuito mínimo)
 gamma_servicio = {
     ("Cu", "PVC"): 48.0,
     ("Cu", "XLPE"): 44.0,
     ("Al", "PVC"): 30.0,
     ("Al", "XLPE"): 28.0,
 }[(mat_key, ais_key)]
-gamma_20 = 56.0 if mat_key == "Cu" else 35.0
-# Factor 0.8 de tensión en extremo y resistencia a temperatura de cortocircuito (1.25 * R20 aprox)
 gamma_cc_min = 44.0 if mat_key == "Cu" else 28.0
+k_termica = {
+    ("Cu", "PVC"): 115,
+    ("Cu", "XLPE"): 143,
+    ("Al", "PVC"): 76,
+    ("Al", "XLPE"): 94,
+}[(mat_key, ais_key)]
 
-# 2. Intensidad de empleo (Ib) y caída de tensión
-if sistema == "Monofásico":
+# Intensidad que circula (Ib)
+if es_mono:
     ib = potencia / (tension * cos_phi)
 else:
     ib = potencia / (math.sqrt(3) * tension * cos_phi)
 
-caida_v = (k_cdt * potencia * longitud) / (gamma_servicio * seccion * tension)
-caida_pct = (caida_v / tension) * 100.0
+# --- BÚSQUEDA AUTOMÁTICA DE LA SECCIÓN ÓPTIMA ---
+# Busca la menor sección normalizada que cumpla simultáneamente:
+# 1) Intensidad admisible (Iz >= Ib) y calibre magnetotérmico válido (Ib <= In <= Iz)
+# 2) Caída de tensión <= límite REBT (3% mono / 5% tri)
+# 3) Protección contra cortocircuito mínimo al final de la línea
+solucion = None
 
-# 3. Intensidad máxima admisible del cable (Iz)
-iz_base = TABLA_IZ[(metodo, mat_key, ais_key)][seccion]
-# En trifásico con 3 conductores cargados respecto a tabla base de 2 conductores se aplica ~0.9 si procede, aquí usamos factor directo corregido:
-factor_fases = 0.90 if sistema == "Trifásico" else 1.0
-iz = iz_base * factor_fases * factor_temp * factor_agrup
+for s in SECCIONES:
+    # En Aluminio, el REBT (ITC-BT-19) exige sección mínima de 16 mm² en instalaciones interiores/distribución
+    if mat_key == "Al" and s < 16.0:
+        continue
 
-# 4. Selección automática del magnetotérmico (In)
-# Condición 1: Ib <= In <= Iz
-calibres_validos = [c for c in CALIBRES_IN if c >= ib and c <= iz]
-in_seleccionado = calibres_validos[0] if calibres_validos else None
+    iz_base = TABLA_IZ[(metodo, mat_key, ais_key)][s]
+    iz = iz_base * (0.90 if not es_mono else 1.0)
 
-# Intensidades convencionales de disparo UNE-EN 60898 (I1 e I2)
-if in_seleccionado:
-    i1_no_disparo = 1.13 * in_seleccionado
-    i2_disparo = 1.45 * in_seleccionado
-    limite_sobrecarga_cable = 1.45 * iz
-    cumple_sobrecarga = (
-        (ib <= in_seleccionado <= iz)
-        and (i2_disparo <= limite_sobrecarga_cable)
+    # Magnetotérmico válido
+    calibres_ok = [c for c in CALIBRES_IN if ib <= c <= iz]
+    if not calibres_ok:
+        continue
+    in_mag = calibres_ok[0]
+
+    # Comprobación sobrecarga I2 <= 1.45 * Iz
+    if (1.45 * in_mag) > (1.45 * iz):
+        continue
+
+    # Caída de tensión
+    cdt_v = (k_cdt * potencia * longitud) / (gamma_servicio * s * tension)
+    cdt_pct = (cdt_v / tension) * 100.0
+    if cdt_pct > limite_cdt_pct:
+        continue
+
+    # Cálculo de cortocircuitos al final de la línea (sección neutro = fase)
+    r_cond = longitud / (gamma_cc_min * s)
+    x_cond = 0.00008 * longitud
+
+    # Icc mínima (defecto fase-neutro 230V, factor c=0.8)
+    z_bucle = math.sqrt((2 * r_cond) ** 2 + (2 * x_cond) ** 2)
+    z_red_min = (0.8 * 230.0) / ICC_ORIGEN_A
+    icc_min = (0.8 * 230.0) / (z_red_min + z_bucle)
+
+    # Icc máxima al final de la línea (trifásica simétrica o monofásica en bornes)
+    u_fase = tension / (math.sqrt(3) if not es_mono else 1.0)
+    z_linea = math.sqrt(r_cond**2 + x_cond**2)
+    z_red_max = u_fase / ICC_ORIGEN_A
+    icc_max_final = u_fase / (z_red_max + z_linea)
+
+    # Comprobación disparo magnético (Curva C: 10 * In) o térmico < 5s
+    i_mag_c = 10.0 * in_mag
+    icc_termica_5s = (k_termica * s) / math.sqrt(5.0)
+    if icc_min < min(i_mag_c, icc_termica_5s):
+        continue
+
+    solucion = {
+        "seccion": s,
+        "iz": iz,
+        "in_mag": in_mag,
+        "cdt_v": cdt_v,
+        "cdt_pct": cdt_pct,
+        "icc_min": icc_min,
+        "icc_max_origen": ICC_ORIGEN_A,
+        "icc_max_final": icc_max_final,
+    }
+    break
+
+# --- RESULTADOS ---
+st.divider()
+st.subheader("2. Resultados del cálculo (REBT)")
+
+if solucion:
+    r1, r2 = st.columns(2)
+    r1.metric(
+        "Sección del cable recomendada",
+        f"{solucion['seccion']} mm²",
+        delta=f"Iz = {solucion['iz']:.1f} A (Ib = {ib:.2f} A)",
+    )
+    r2.metric(
+        "Caída de tensión en la línea",
+        f"{solucion['cdt_v']:.2f} V ({solucion['cdt_pct']:.2f} %)",
+        delta=f"Límite REBT: {limite_cdt_pct:.0f}%",
+        delta_color="off",
     )
 
-    # Disparo magnético garantizado (límite superior de la curva)
-    factor_mag_max = {"Curva B (3-5 In)": 5.0, "Curva C (5-10 In)": 10.0, "Curva D (10-20 In)": 20.0}[curva]
+    r3, r4 = st.columns(2)
+    r3.metric(
+        "Intensidad cortocircuito MÍNIMA (final línea)",
+        f"{solucion['icc_min']:.0f} A",
+        delta="Defecto Fase-Neutro",
+        delta_color="off",
+    )
+    r4.metric(
+        "Intensidad cortocircuito MÁXIMA",
+        f"{solucion['icc_max_final']/1000:.2f} kA (final) / 6.00 kA (origen)",
+Usa el código con precaución.
+delta="Poder corte mín. 6 kA",
+delta_color="off",
+)
+# Detalle de protección magnetotérmica asociada
+in_m = solucion["in_mag"]
+st.info(
+f"🛡️ Protección magnetotérmica asociada (ITC-BT-22): Calibre In ="
+f" {in_m} A (Curva C, PdC ≥ 6 kA) | I₁ (no disparo):"
+f" {1.13in_m:.2f} A | I₂ (disparo asegurado): {1.45in_m:.2f} A."
+)
+else:
+st.error(
+"❌ Ninguna sección normalizada hasta 240 mm² cumple todos los"
+" criterios para esa potencia y longitud. Reduce la longitud de la"
+" línea o divide la carga en varios circuitos."
+)
+
+### Qué hace internamente esta versión:
+*   **Recorre automáticamente** todas las secciones normalizadas desde \(1.5\text{ mm}^2\) hasta \(240\text{ mm}^2\) (respetando el mínimo de \(16\text{ mm}^2\) si seleccionas Aluminio según la ITC-BT-19) y elige **la primera sección que cumple simultáneamente** intensidad admisible, caída de tensión y disparo en cortocircuito.
+*   Muestra de forma directa los **4 resultados principales** solicitados (sección, caída de tensión en V y %, \(I_{cc,\text{mín}}\) e \(I_{cc,\text{máx}}\)), además del magnetotérmico requerido con sus valores \(I_1\) e \(I_2\).
+
+<FollowUp>
+Si quieres ajustar algún criterio interno, dime si prefieres:
+
+* Que el **límite de caída de tensión** (1%, 3% o 5%) sea seleccionable o fijo
+* Mostrar también una **tabla comparativa** con cómo se comportan el resto de secciones
+
+Con eso lo dejamos listo a tu gusto.
+</FollowUp>
