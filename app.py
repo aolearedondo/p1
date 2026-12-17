@@ -439,5 +439,3 @@ else:
         " criterios** para esa potencia y longitud. Reduce la longitud de la"
         " línea o divide la carga en varios circuitos."
     )
-        "Intensidad cortocircuito MÁXIMA",
-        f"{solucion['icc_max_final']/1000:.2f} kA (final) / 6.00 kA (origen)",
