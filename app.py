@@ -1,9 +1,3 @@
-Aquí tienes el código adaptado exactamente a lo que pides: solo solicita los 7 datos de entrada indicados y calcula automáticamente la sección mínima normalizada que cumple todos los criterios del REBT, la caída de tensión, las intensidades de cortocircuito (mínima y máxima) y el magnetotérmico de protección.
-(Nota técnica: Para poder calcular las intensidades de cortocircuito sin pedir datos extra, el programa toma como referencia estándar de origen en Baja Tensión un transformador típico de distribución / acometida con una \(I_{cc,\text{máx}}\) en origen de \(6\text{ kA}\) y un límite de caída de tensión del \(3\%\) para viviendas/alumbrado o \(5\%\) para fuerza, que puedes ajustar directamente en dos líneas si lo deseas).
-
-Código app.py simplificado y automático
-
-python
 import math
 import streamlit as st
 
