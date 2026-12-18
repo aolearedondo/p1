@@ -33,6 +33,7 @@ SECCIONES = [
     185.0,
     240.0,
 ]
+
 CALIBRES_IN = [
     6,
     10,
@@ -53,6 +54,8 @@ CALIBRES_IN = [
     315,
     400,
 ]
+
+PODERES_CORTE_KA = [6, 10, 15, 25, 36, 50]
 
 TABLA_IZ = {
     ("B1 (Empotrado / Tubo en pared)", "Cu", "PVC"): {
@@ -314,7 +317,7 @@ with col_entrada:
 # --- CÁLCULOS TÉCNICOS ---
 es_mono = "Monofásico" in sistema
 tension = 230.0 if es_mono else 400.0
-tension_fn = 230.0  # Tensión fase-neutro nominal (Anexo 3)
+tension_fn = 230.0  # Tensión fase-neutro nominal (Guía-BT-Anexo 3)
 k_cdt = 2.0 if es_mono else 1.0
 mat_key = "Cu" if "Cobre" in material else "Al"
 ais_key = "PVC" if "PVC" in aislamiento else "XLPE"
@@ -336,13 +339,6 @@ gamma_servicio = {
 # Resistividad a 20 °C según Guía-BT-Anexo 3 (Ω·mm²/m)
 rho_20 = 0.018 if mat_key == "Cu" else 0.029
 
-k_termica = {
-    ("Cu", "PVC"): 115,
-    ("Cu", "XLPE"): 143,
-    ("Al", "PVC"): 76,
-    ("Al", "XLPE"): 94,
-}[(mat_key, ais_key)]
-
 # Intensidad de diseño (Ib)
 if es_mono:
     ib = potencia / (tension * cos_phi)
@@ -358,14 +354,17 @@ for s in SECCIONES:
     iz_base = TABLA_IZ[(metodo, mat_key, ais_key)][s]
     iz = iz_base * (0.90 if not es_mono else 1.0)
 
+    # 1ª condición de sobrecarga: Ib <= In <= Iz
     calibres_ok = [c for c in CALIBRES_IN if ib <= c <= iz]
     if not calibres_ok:
         continue
     in_mag = calibres_ok[0]
 
+    # 2ª condición de sobrecarga: I2 <= 1.45 * Iz (con I2 = 1.45 * In)
     if (1.45 * in_mag) > (1.45 * iz):
         continue
 
+    # Comprobación de caída de tensión
     cdt_v = (k_cdt * potencia * longitud) / (gamma_servicio * s * tension)
     cdt_pct = (cdt_v / tension) * 100.0
     if cdt_pct > limite_cdt_pct:
@@ -376,30 +375,34 @@ for s in SECCIONES:
     # Fórmula simplificada: Icc = (0,8 * U) / R  (con U = 230 V y X_L ≈ 0)
     # =========================================================================
 
-    # 1. Icc MÁXIMA en el origen de la línea (a 20 °C, usando r_previa)
+    # 1. Icc MÁXIMA en el origen de la línea (L = 0 m, a 20 °C, usando r_previa)
     if r_previa > 0:
         icc_max_origen = (0.8 * tension_fn) / r_previa
     else:
         # Si r_previa = 0 (directo en CGP), se toma el mínimo normativo de 6000 A
         icc_max_origen = 6000.0
 
-    # 2. Icc MÁXIMA al final de la línea (conductores a 20 °C -> valor máximo)
-    # Bucle ida y vuelta (2 * L) según ejemplo oficial del Anexo 3
+    # 2. Icc MÁXIMA al final de la línea (conductores a 20 °C, bucle 2 * L)
     r_bucle_20 = rho_20 * (2.0 * longitud) / s
     r_total_20 = r_previa + r_bucle_20
     icc_max_final = (0.8 * tension_fn) / r_total_20
 
-    # 3. Icc MÍNIMA al final de la línea (conductores calientes a temp. máx. aislamiento)
-    # Se usa gamma_servicio (70 °C PVC / 90 °C XLPE) para obtener la resistencia máxima
+    # 3. Icc MÍNIMA al final de la línea (conductores calientes a temp. máx. servicio)
     r_bucle_caliente = (2.0 * longitud) / (gamma_servicio * s)
     r_total_caliente = r_previa + r_bucle_caliente
     icc_min = (0.8 * tension_fn) / r_total_caliente
 
-    # Comprobación de disparo magnético instantáneo (Curva C: 10 * In) y térmica (5 s)
+    # Comprobación estricta de disparo magnético instantáneo: Im < Icc_mín (Curva C: Im = 10 * In)
     i_mag_c = 10.0 * in_mag
-    icc_termica_5s = (k_termica * s) / math.sqrt(5.0)
-    if icc_min < min(i_mag_c, icc_termica_5s):
+    if icc_min <= i_mag_c:
         continue
+
+    # Selección estricta de poder de corte normalizado: PdC > Icc_máx
+    icc_max_ka = icc_max_origen / 1000.0
+    pdc_ok = [p for p in PODERES_CORTE_KA if p > icc_max_ka]
+    if not pdc_ok:
+        continue
+    pdc_min = pdc_ok[0]
 
     # Temperatura estimada que alcanza el conductor en régimen permanente
     temp_cable = temp_amb + (temp_max_ais - temp_amb) * ((ib / iz) ** 2)
@@ -409,6 +412,7 @@ for s in SECCIONES:
         "iz": iz,
         "temp_cable": temp_cable,
         "in_mag": in_mag,
+        "pdc_min": pdc_min,
         "cdt_v": cdt_v,
         "cdt_pct": cdt_pct,
         "icc_min": icc_min,
@@ -469,22 +473,35 @@ with col_resultados:
             delta="Defecto Fase-Neutro / Tierra (Anexo 3)",
             delta_color="off",
         )
-        pdc_min = max(6.0, math.ceil(solucion["icc_max_origen"] / 1000.0))
+        pdc_m = solucion["pdc_min"]
         r7.metric(
             "Icc MÁXIMA (a 20 °C)",
             f"{solucion['icc_max_final']/1000:.2f} kA (final) / {solucion['icc_max_origen']/1000:.2f} kA (origen)",
-            delta=f"Poder de corte mín. {pdc_min:.0f} kA",
+            delta=f"Poder de corte asignado: {pdc_m} kA",
             delta_color="off",
         )
 
         st.divider()
 
+        # Cálculo de parámetros de disparo y verificación ITC-BT-22
         in_m = solucion["in_mag"]
+        iz_m = solucion["iz"]
+        i1 = 1.13 * in_m
+        i2 = 1.45 * in_m
+        i2_lim = 1.45 * iz_m
+        im_c = 10.0 * in_m
+        icc_max_ka = solucion["icc_max_origen"] / 1000.0
+        icc_min_a = solucion["icc_min"]
+
         st.info(
-            "🛡️ **Protección magnetotérmica (ITC-BT-22):**\n\n"
-            f"* **Calibre nominal ($I_n$):** {in_m} A (Curva C, PdC ≥ {pdc_min:.0f} kA)\n"
-            f"* **No disparo ($I_1 = 1.13 \\cdot I_n$):** {1.13 * in_m:.2f} A\n"
-            f"* **Disparo asegurado ($I_2 = 1.45 \\cdot I_n$):** {1.45 * in_m:.2f} A"
+            "🛡️ **Protección magnetotérmica y verificaciones (ITC-BT-22):**\n\n"
+            f"* **Calibre nominal ($I_n$):** {in_m} A (Curva C, PdC = {pdc_m} kA)\n"
+            f"* **Corrientes convencionales:** No disparo $I_1 = {i1:.2f}\\text{{ A}}$ | Disparo $I_2 = {i2:.2f}\\text{{ A}}$ | Magnético $I_m = {im_c:.0f}\\text{{ A}}$\n\n"
+            "**Comprobaciones reglamentarias:**\n"
+            f"* ✅ **Sobrecargas (1ª condición):** $I_b \\le I_n \\le I_z \\rightarrow$ **{ib:.2f} A ≤ {in_m} A ≤ {iz_m:.1f} A**\n"
+            f"* ✅ **Sobrecargas (2ª condición):** $I_2 \\le 1.45 \\cdot I_z \\rightarrow$ **{i2:.2f} A ≤ {i2_lim:.2f} A**\n"
+            f"* ✅ **Poder de corte (Icc máx.):** $PdC > I_{{cc,\\text{{máx}}}} \\rightarrow$ **{pdc_m} kA > {icc_max_ka:.2f} kA**\n"
+            f"* ✅ **Disparo magnético (Icc mín.):** $I_m < I_{{cc,\\text{{mín}}}} \\rightarrow$ **{im_c:.0f} A < {icc_min_a:.0f} A**"
         )
     else:
         st.error(
