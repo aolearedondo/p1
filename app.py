@@ -57,6 +57,29 @@ CALIBRES_IN = [
 
 PODERES_CORTE_KA = [6, 10, 15, 25, 36, 50]
 
+LIMITES_CDT_ITC_BT_19 = {
+    "Viviendas (cualquier circuito interior)": {
+        "limite": 3.0,
+        "fuente": "ITC-BT-19, apdo. 2.2.2 (Instalaciones interiores de viviendas)",
+    },
+    "Otras instalaciones interiores / receptoras: Alumbrado": {
+        "limite": 3.0,
+        "fuente": "ITC-BT-19, apdo. 2.2.2 (Alumbrado en otras instalaciones)",
+    },
+    "Otras instalaciones interiores / receptoras: Demás usos (fuerza, tomas...)": {
+        "limite": 5.0,
+        "fuente": "ITC-BT-19, apdo. 2.2.2 (Demás usos en otras instalaciones)",
+    },
+    "Instalación industrial con transformador propio en AT: Alumbrado": {
+        "limite": 4.5,
+        "fuente": "ITC-BT-19, apdo. 2.2.2 (Alumbrado desde transformador propio AT)",
+    },
+    "Instalación industrial con transformador propio en AT: Demás usos": {
+        "limite": 6.5,
+        "fuente": "ITC-BT-19, apdo. 2.2.2 (Demás usos desde transformador propio AT)",
+    },
+}
+
 TABLA_IZ = {
     ("B1 (Empotrado / Tubo en pared)", "Cu", "PVC"): {
         1.5: 15,
@@ -271,6 +294,10 @@ col_entrada, col_resultados = st.columns([1, 1.3], gap="large")
 with col_entrada:
     st.subheader("1. Datos de entrada")
 
+    tipo_instalacion = st.selectbox(
+        "Tipo de instalación y uso (ITC-BT-19, apdo. 2.2.2)",
+        list(LIMITES_CDT_ITC_BT_19.keys()),
+    )
     sistema = st.selectbox(
         "Sistema de alimentación", ["Monofásico (230 V)", "Trifásico (400 V)"]
     )
@@ -322,7 +349,10 @@ k_cdt = 2.0 if es_mono else 1.0
 mat_key = "Cu" if "Cobre" in material else "Al"
 ais_key = "PVC" if "PVC" in aislamiento else "XLPE"
 
-limite_cdt_pct = 3.0 if es_mono else 5.0
+# Límite reglamentario de caída de tensión según ITC-BT-19, apdo. 2.2.2
+info_cdt = LIMITES_CDT_ITC_BT_19[tipo_instalacion]
+limite_cdt_pct = info_cdt["limite"]
+fuente_cdt = info_cdt["fuente"]
 
 # Temperaturas de referencia según REBT / UNE-HD 60364-5-52
 temp_amb = 20.0 if metodo.startswith("D") else 30.0
@@ -364,7 +394,7 @@ for s in SECCIONES:
     if (1.45 * in_mag) > (1.45 * iz):
         continue
 
-    # Comprobación de caída de tensión
+    # Comprobación de caída de tensión según ITC-BT-19, apdo. 2.2.2
     cdt_v = (k_cdt * potencia * longitud) / (gamma_servicio * s * tension)
     cdt_pct = (cdt_v / tension) * 100.0
     if cdt_pct > limite_cdt_pct:
@@ -379,7 +409,6 @@ for s in SECCIONES:
     if r_previa > 0:
         icc_max_origen = (0.8 * tension_fn) / r_previa
     else:
-        # Si r_previa = 0 (directo en CGP), se toma el mínimo normativo de 6000 A
         icc_max_origen = 6000.0
 
     # 2. Icc MÁXIMA al final de la línea (conductores a 20 °C, bucle 2 * L)
@@ -459,7 +488,7 @@ with col_resultados:
         r5.metric(
             "Caída de tensión",
             f"{solucion['cdt_v']:.2f} V ({solucion['cdt_pct']:.2f} %)",
-            delta=f"Límite REBT: {limite_cdt_pct:.0f}%",
+            delta=f"Límite máx.: {limite_cdt_pct:.1f} % ({fuente_cdt})",
             delta_color="off",
         )
 
@@ -498,6 +527,7 @@ with col_resultados:
             f"* **Calibre nominal ($I_n$):** {in_m} A (Curva C, PdC = {pdc_m} kA)\n"
             f"* **Corrientes convencionales:** No disparo $I_1 = {i1:.2f}\\text{{ A}}$ | Disparo $I_2 = {i2:.2f}\\text{{ A}}$ | Magnético $I_m = {im_c:.0f}\\text{{ A}}$\n\n"
             "**Comprobaciones reglamentarias:**\n"
+            f"* ✅ **Caída de tensión ({fuente_cdt}):** $\\Delta U \\le {limite_cdt_pct:.1f}\\% \\rightarrow$ **{solucion['cdt_pct']:.2f} % ≤ {limite_cdt_pct:.1f} %**\n"
             f"* ✅ **Sobrecargas (1ª condición):** $I_b \\le I_n \\le I_z \\rightarrow$ **{ib:.2f} A ≤ {in_m} A ≤ {iz_m:.1f} A**\n"
             f"* ✅ **Sobrecargas (2ª condición):** $I_2 \\le 1.45 \\cdot I_z \\rightarrow$ **{i2:.2f} A ≤ {i2_lim:.2f} A**\n"
             f"* ✅ **Poder de corte (Icc máx.):** $PdC > I_{{cc,\\text{{máx}}}} \\rightarrow$ **{pdc_m} kA > {icc_max_ka:.2f} kA**\n"
