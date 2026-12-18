@@ -9,8 +9,8 @@ st.set_page_config(
 
 st.title("⚡ Cálculo Automático de Línea Eléctrica (REBT)")
 st.markdown(
-    "Dimensionamiento según **ITC-BT-19** e **ITC-BT-22** (sección mínima,"
-    " intensidades, temperatura de servicio, caída de tensión y"
+    "Dimensionamiento según **ITC-BT-19**, **ITC-BT-22** y **Guía-BT-Anexo 3**"
+    " (sección mínima, intensidades, temperatura, caída de tensión y"
     " cortocircuitos)."
 )
 st.divider()
@@ -298,28 +298,44 @@ with col_entrada:
         value=0.90,
         step=0.01,
     )
+    r_previa = st.number_input(
+        "Resistencia aguas arriba desde CGP (Ω) [Anexo 3]",
+        min_value=0.0,
+        value=0.0635,
+        step=0.005,
+        format="%.4f",
+        help=(
+            "Suma de resistencias (ida + vuelta) de LGA y DI hasta el origen"
+            " de esta línea. Si se desconoce, dejar un valor conservador (ej."
+            " 0.0635 Ω) o 0 Ω si parte de CGP."
+        ),
+    )
 
 # --- CÁLCULOS TÉCNICOS ---
 es_mono = "Monofásico" in sistema
 tension = 230.0 if es_mono else 400.0
+tension_fn = 230.0  # Tensión fase-neutro nominal (Anexo 3)
 k_cdt = 2.0 if es_mono else 1.0
 mat_key = "Cu" if "Cobre" in material else "Al"
 ais_key = "PVC" if "PVC" in aislamiento else "XLPE"
 
 limite_cdt_pct = 3.0 if es_mono else 5.0
-ICC_ORIGEN_A = 6000.0
 
 # Temperaturas de referencia según REBT / UNE-HD 60364-5-52
 temp_amb = 20.0 if metodo.startswith("D") else 30.0
 temp_max_ais = 70.0 if ais_key == "PVC" else 90.0
 
+# Conductividad en servicio (70 °C PVC / 90 °C XLPE)
 gamma_servicio = {
     ("Cu", "PVC"): 48.0,
     ("Cu", "XLPE"): 44.0,
     ("Al", "PVC"): 30.0,
     ("Al", "XLPE"): 28.0,
 }[(mat_key, ais_key)]
-gamma_cc_min = 44.0 if mat_key == "Cu" else 28.0
+
+# Resistividad a 20 °C según Guía-BT-Anexo 3 (Ω·mm²/m)
+rho_20 = 0.018 if mat_key == "Cu" else 0.029
+
 k_termica = {
     ("Cu", "PVC"): 115,
     ("Cu", "XLPE"): 143,
@@ -355,18 +371,31 @@ for s in SECCIONES:
     if cdt_pct > limite_cdt_pct:
         continue
 
-    r_cond = longitud / (gamma_cc_min * s)
-    x_cond = 0.00008 * longitud
+    # =========================================================================
+    # CÁLCULO DE CORTOCIRCUITO SEGÚN GUÍA-BT-ANEXO 3
+    # Fórmula simplificada: Icc = (0,8 * U) / R  (con U = 230 V y X_L ≈ 0)
+    # =========================================================================
 
-    z_bucle = math.sqrt((2 * r_cond) ** 2 + (2 * x_cond) ** 2)
-    z_red_min = (0.8 * 230.0) / ICC_ORIGEN_A
-    icc_min = (0.8 * 230.0) / (z_red_min + z_bucle)
+    # 1. Icc MÁXIMA en el origen de la línea (a 20 °C, usando r_previa)
+    if r_previa > 0:
+        icc_max_origen = (0.8 * tension_fn) / r_previa
+    else:
+        # Si r_previa = 0 (directo en CGP), se toma el mínimo normativo de 6000 A
+        icc_max_origen = 6000.0
 
-    u_fase = tension / (math.sqrt(3) if not es_mono else 1.0)
-    z_linea = math.sqrt(r_cond**2 + x_cond**2)
-    z_red_max = u_fase / ICC_ORIGEN_A
-    icc_max_final = u_fase / (z_red_max + z_linea)
+    # 2. Icc MÁXIMA al final de la línea (conductores a 20 °C -> valor máximo)
+    # Bucle ida y vuelta (2 * L) según ejemplo oficial del Anexo 3
+    r_bucle_20 = rho_20 * (2.0 * longitud) / s
+    r_total_20 = r_previa + r_bucle_20
+    icc_max_final = (0.8 * tension_fn) / r_total_20
 
+    # 3. Icc MÍNIMA al final de la línea (conductores calientes a temp. máx. aislamiento)
+    # Se usa gamma_servicio (70 °C PVC / 90 °C XLPE) para obtener la resistencia máxima
+    r_bucle_caliente = (2.0 * longitud) / (gamma_servicio * s)
+    r_total_caliente = r_previa + r_bucle_caliente
+    icc_min = (0.8 * tension_fn) / r_total_caliente
+
+    # Comprobación de disparo magnético instantáneo (Curva C: 10 * In) y térmica (5 s)
     i_mag_c = 10.0 * in_mag
     icc_termica_5s = (k_termica * s) / math.sqrt(5.0)
     if icc_min < min(i_mag_c, icc_termica_5s):
@@ -384,6 +413,7 @@ for s in SECCIONES:
         "cdt_pct": cdt_pct,
         "icc_min": icc_min,
         "icc_max_final": icc_max_final,
+        "icc_max_origen": icc_max_origen,
     }
     break
 
@@ -431,19 +461,19 @@ with col_resultados:
 
         st.write("")
 
-        # Fila 3: Intensidades de cortocircuito mínima y máxima
+        # Fila 3: Intensidades de cortocircuito mínima y máxima (Anexo 3)
         r6, r7 = st.columns(2)
         r6.metric(
-
-          "Icc MÍNIMA (final línea)",
+            "Icc MÍNIMA (final línea, caliente)",
             f"{solucion['icc_min']:.0f} A",
-            delta="Defecto Fase-Neutro",
+            delta="Defecto Fase-Neutro / Tierra (Anexo 3)",
             delta_color="off",
         )
+        pdc_min = max(6.0, math.ceil(solucion["icc_max_origen"] / 1000.0))
         r7.metric(
-            "Icc MÁXIMA",
-            f"{solucion['icc_max_final']/1000:.2f} kA (final) / 6.00 kA (origen)",
-            delta="Poder de corte mín. 6 kA",
+            "Icc MÁXIMA (a 20 °C)",
+            f"{solucion['icc_max_final']/1000:.2f} kA (final) / {solucion['icc_max_origen']/1000:.2f} kA (origen)",
+            delta=f"Poder de corte mín. {pdc_min:.0f} kA",
             delta_color="off",
         )
 
@@ -452,10 +482,9 @@ with col_resultados:
         in_m = solucion["in_mag"]
         st.info(
             "🛡️ **Protección magnetotérmica (ITC-BT-22):**\n\n"
-            f"* **Calibre nominal ($I_n$):** {in_m} A (Curva C, PdC ≥ 6 kA)\n"
+            f"* **Calibre nominal ($I_n$):** {in_m} A (Curva C, PdC ≥ {pdc_min:.0f} kA)\n"
             f"* **No disparo ($I_1 = 1.13 \\cdot I_n$):** {1.13 * in_m:.2f} A\n"
-            f"* **Disparo asegurado ($I_2 = 1.45 \\cdot I_n$):**"
-            f" {1.45 * in_m:.2f} A"
+            f"* **Disparo asegurado ($I_2 = 1.45 \\cdot I_n$):** {1.45 * in_m:.2f} A"
         )
     else:
         st.error(
